@@ -24,6 +24,7 @@ text ──► normalise ──► split at punctuation ──► espeak-ng "my"
 | `burmese_tts/model.py` | Acoustic model: encoder, prior, duration predictor, decoder |
 | `burmese_tts/audio.py` | Log-mel features and Griffin-Lim vocoder |
 | `burmese_tts/data.py` | Manifest reading, feature extraction, batching |
+| `burmese_tts/segment.py` | Cuts a long take + transcript into sentence clips and a manifest |
 | `burmese_tts/train.py` | Training loop; writes `model.pt` + `config.json` |
 | `burmese_tts/synthesize.py` | `Synthesizer` class and CLI |
 
@@ -32,8 +33,33 @@ text ──► normalise ──► split at punctuation ──► espeak-ng "my"
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-pytest -q          # 12 tests, about 5 s on CPU
+pytest -q          # 15 tests, about 10 s on CPU
 ```
+
+## Turning a long recording into training clips
+
+Most recordings are one long take per script. `burmese_tts.segment` splits the
+transcript into sentences at `။`, finds the pauses in the audio, and picks the
+pause for each sentence end so that each clip's length fits the sentence's
+length. It writes 22.05 kHz clips, `manifest.csv` and `segments.csv` (start and
+end time per clip, for review).
+
+```bash
+python -m burmese_tts.segment --audio data/raw/no_phone_era.wav \
+    --text data/transcripts/no_phone_era.txt --name no_phone_era --out data/dataset
+```
+
+It guesses; it does not force-align. Listen to the clips, fix wrong times in
+`data/dataset/segments.csv`, then cut again from your times:
+
+```bash
+python -m burmese_tts.segment --audio data/raw/no_phone_era.wav \
+    --segments data/dataset/segments.csv --name no_phone_era --out data/dataset
+```
+
+Committed so far: transcripts in `data/transcripts/` and the clip list in
+`data/dataset/` (two takes, 16 clips, 94 s). WAVs are not committed; put the
+originals in `data/raw/` and rerun the commands above to rebuild the clips.
 
 ## Train
 
