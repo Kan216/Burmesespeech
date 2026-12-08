@@ -80,7 +80,16 @@ class EspeakG2P:
         self.voice = voice
 
     def phonemize_clause(self, text: str) -> str:
-        """Return space-separated IPA for one clause (no punctuation)."""
+        """Return space-separated IPA for one clause (no punctuation).
+
+        Words are sent to espeak one at a time: a long Burmese clause in a
+        single call overflows a fixed buffer inside espeak-ng and aborts the
+        process. Per-word output matches whole-clause output (espeak treats
+        each space-separated token as a word either way).
+        """
+        return " ".join(p for p in (self._phonemize(w) for w in text.split()) if p)
+
+    def _phonemize(self, text: str) -> str:
         lib = EspeakG2P._lib
         assert lib is not None
         buf = ctypes.create_string_buffer(text.encode("utf-8"))  # must outlive the loop

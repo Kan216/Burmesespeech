@@ -22,3 +22,12 @@ def test_vocab_roundtrip_and_unknown_maps_to_unk():
     assert vocab.encode("ab")[0] != vocab.index["<unk>"]
     assert vocab.encode("z") == [vocab.index["<unk>"]]
     assert Vocab.from_json(vocab.to_json()).symbols == vocab.symbols
+
+
+def test_long_clause_does_not_crash_espeak():
+    # this sentence aborted the process when sent to espeak as one call
+    from burmese_tts.text import Frontend
+
+    text = ("ဘယ်သူကမှ ဖွင့်လှစ်ကြည့်ဖို့ မကြိုးစားရဲသလို ဘာသာရေးအရလည်း ဘယ်တော့မှ "
+            "မဖွင့်သင့်တဲ့ နေရာတစ်ခုအဖြစ် ထိန်းသိမ်းထားခဲ့ကြပါတယ်။")
+    assert len(Frontend().to_ipa(text).split()) > 10
