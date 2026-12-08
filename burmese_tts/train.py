@@ -71,6 +71,7 @@ def train(
     audio_cfg: AudioConfig | None = None,
     train_cfg: TrainConfig | None = None,
     device: str = "cpu",
+    resume: str | Path | None = None,
 ) -> dict:
     train_cfg = train_cfg or TrainConfig()
     audio_cfg = audio_cfg or AudioConfig()
@@ -80,6 +81,12 @@ def train(
     utts = read_manifest(manifest)
     frontend = Frontend()
     vocab = Vocab.from_ipa_strings([frontend.to_ipa(u.text) for u in utts])
+    start_epoch = 1
+    if resume:
+        meta_old = json.loads((Path(resume) / "config.json").read_text(encoding="utf-8"))
+        if meta_old["vocab"] != vocab.to_json():
+            raise ValueError("cannot resume: the manifest's phoneme set differs from the checkpoint's")
+        start_epoch = int(meta_old["epochs"]) + 1
     styles = style_inventory(utts)
     items = build_items(utts, frontend, vocab, styles, audio_cfg)
     log.info("utterances=%d styles=%s vocab=%d", len(items), styles, len(vocab))
@@ -89,6 +96,9 @@ def train(
     model_cfg.n_mels = audio_cfg.n_mels
     model_cfg.n_styles = len(styles)
     model = BurmeseTTS(model_cfg).to(device)
+    if resume:
+        model.load_state_dict(torch.load(Path(resume) / "model.pt", map_location=device))
+        log.info("resumed from %s at epoch %d", resume, start_epoch)
     model.align_prior_weight = train_cfg.align_prior
     log.info("parameters: %.2fM", count_parameters(model) / 1e6)
 
@@ -98,7 +108,7 @@ def train(
     step = 0
     last: dict[str, float] = {}
     model.train()
-    for epoch in range(1, train_cfg.epochs + 1):
+    for epoch in range(start_epoch, train_cfg.epochs + 1):
         epoch_loss = 0.0
         n_batches = 0
         for batch in _batches(items, train_cfg.batch_size, rng):
@@ -136,6 +146,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--dec-layers", type=int, default=4)
     p.add_argument("--device", default="cpu")
     p.add_argument("--align-prior", type=float, default=1.0, help="diagonal alignment prior weight (0 = off)")
+    p.add_argument("--resume", help="checkpoint folder to continue from (optimizer restarts with warmup)")
     p.add_argument("--save-every", type=int, default=10, help="save a checkpoint every N epochs (0 = only at the end)")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -148,6 +159,7 @@ def main(argv: list[str] | None = None) -> None:
         model_cfg=model_cfg,
         train_cfg=TrainConfig(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, save_every=args.save_every, align_prior=args.align_prior),
         device=args.device,
+        resume=args.resume,
     )
 
 
