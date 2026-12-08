@@ -9,6 +9,12 @@ checkpoint format work end to end. Real speech quality needs a labelled Burmese
 dataset, which is not in this repo. See [docs/RESEARCH.md](docs/RESEARCH.md) for
 the options, the measurements and the next steps.
 
+## Fine-tuning on a GPU (recommended)
+
+For a natural-sounding voice from a few minutes of audio, fine-tune Meta's MMS
+Burmese model on your clips: see [finetune/README.md](finetune/README.md)
+(Windows, NVIDIA GPU). The from-scratch model below needs hours of audio.
+
 ## How it works
 
 ```
