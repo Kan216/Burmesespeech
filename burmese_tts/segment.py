@@ -191,6 +191,35 @@ def _append_csv(path: Path, rows: list[dict], fields: list[str], replace_prefix:
         w.writerows(old + rows)
 
 
+def write_review(out: Path) -> Path:
+    """Write ``review.html``: every clip with a player, its text and its times."""
+    import html
+
+    with (out / "segments.csv").open(encoding="utf-8", newline="") as fh:
+        segs = list(csv.DictReader(fh))
+    with (out / "manifest.csv").open(encoding="utf-8", newline="") as fh:
+        in_manifest = {r["audio"] for r in csv.DictReader(fh)}
+    rows = []
+    for r in segs:
+        note = "" if r["audio"] in in_manifest else "<b>not trained (has digits)</b>"
+        rows.append(
+            f"<tr><td>{html.escape(r['audio'])}<br>{r['start']}–{r['end']} s {note}</td>"
+            f"<td><audio controls preload=none src='{html.escape(r['audio'])}'></audio></td>"
+            f"<td lang=my>{html.escape(r['text'])}</td></tr>"
+        )
+    page = (
+        "<!DOCTYPE html><meta charset=utf-8><title>Clip review</title>"
+        "<style>body{font-family:sans-serif;margin:1.5rem}td{border-bottom:1px solid #ddd;"
+        "padding:.4rem;vertical-align:top}td:last-child{font-size:1.1rem}</style>"
+        "<h1>Clip review</h1><p>Play each clip. If the words heard do not match the text, "
+        "fix its start/end in segments.csv and cut again with --segments.</p>"
+        f"<table>{''.join(rows)}</table>"
+    )
+    path = out / "review.html"
+    path.write_text(page, encoding="utf-8")
+    return path
+
+
 def read_segments(path: Path, name: str) -> list[tuple[float, float, str]]:
     with path.open(encoding="utf-8", newline="") as fh:
         return [(float(r["start"]), float(r["end"]), r["text"])
@@ -219,8 +248,15 @@ def main(argv: list[str] | None = None) -> None:
                                      args.min_pause, args.drop_db)
     rows = write_clips(wav, sr, segs, args.name, args.style, args.out)
     prefix = f"wavs/{args.name}_"
-    _append_csv(args.out / "manifest.csv", rows, ["audio", "text", "style"], prefix)
+    # Digits are not verbalised yet (espeak reads them badly), so clips whose
+    # text has numbers stay in segments.csv but are left out of training.
+    train_rows = [r for r in rows if not re.search(r"[0-9]", normalize(r["text"]))]
+    for r in rows:
+        if r not in train_rows:
+            print(f"not in manifest (has digits): {r['audio']}")
+    _append_csv(args.out / "manifest.csv", train_rows, ["audio", "text", "style"], prefix)
     _append_csv(args.out / "segments.csv", rows, ["audio", "start", "end", "text"], prefix)
+    write_review(args.out)
     for r in rows:
         print(f"{r['audio']}  {r['start']:7.2f}-{r['end']:7.2f}  {r['text'][:40]}")
     print(f"{len(rows)} clips, {sum(r['end'] - r['start'] for r in rows):.1f} s -> {args.out}")

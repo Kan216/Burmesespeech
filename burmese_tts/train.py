@@ -34,12 +34,32 @@ class TrainConfig:
     grad_clip: float = 1.0
     seed: int = 1234
     log_every: int = 10
+    save_every: int = 0  # epochs between checkpoint saves; 0 = only at the end
 
 
 def _batches(items: list[dict], batch_size: int, rng: random.Random) -> list[list[dict]]:
     order = list(range(len(items)))
     rng.shuffle(order)
     return [[items[i] for i in order[s : s + batch_size]] for s in range(0, len(order), batch_size)]
+
+
+def _save(out_dir, model, model_cfg, audio_cfg, styles, vocab, frontend, epoch, step, last) -> dict:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), out_dir / "model.pt")
+    meta = {
+        "model": model_cfg.to_dict(),
+        "audio": audio_cfg.to_dict(),
+        "styles": styles,
+        "vocab": vocab.to_json(),
+        "voice": frontend.g2p.voice,
+        "epochs": epoch,
+        "steps": step,
+        "final_losses": last,
+    }
+    (out_dir / "config.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    log.info("saved checkpoint to %s (epoch %d)", out_dir, epoch)
+    return meta
 
 
 def train(
@@ -92,22 +112,10 @@ def train(
             if step % train_cfg.log_every == 0:
                 log.info("epoch %d step %d loss %.4f %s", epoch, step, loss.item(), last)
         log.info("epoch %d mean loss %.4f", epoch, epoch_loss / max(n_batches, 1))
+        if train_cfg.save_every and epoch % train_cfg.save_every == 0 and epoch < train_cfg.epochs:
+            _save(out_dir, model, model_cfg, audio_cfg, styles, vocab, frontend, epoch, step, last)
 
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    torch.save(model.state_dict(), out_dir / "model.pt")
-    meta = {
-        "model": model_cfg.to_dict(),
-        "audio": audio_cfg.to_dict(),
-        "styles": styles,
-        "vocab": vocab.to_json(),
-        "voice": frontend.g2p.voice,
-        "epochs": train_cfg.epochs,
-        "steps": step,
-        "final_losses": last,
-    }
-    (out_dir / "config.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    log.info("saved checkpoint to %s", out_dir)
+    meta = _save(out_dir, model, model_cfg, audio_cfg, styles, vocab, frontend, epoch, step, last)
     return meta
 
 
@@ -122,6 +130,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--enc-layers", type=int, default=4)
     p.add_argument("--dec-layers", type=int, default=4)
     p.add_argument("--device", default="cpu")
+    p.add_argument("--save-every", type=int, default=10, help="save a checkpoint every N epochs (0 = only at the end)")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     model_cfg = ModelConfig(
@@ -131,7 +140,7 @@ def main(argv: list[str] | None = None) -> None:
         args.manifest,
         args.out,
         model_cfg=model_cfg,
-        train_cfg=TrainConfig(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr),
+        train_cfg=TrainConfig(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, save_every=args.save_every),
         device=args.device,
     )
 
