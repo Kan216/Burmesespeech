@@ -7,3 +7,4 @@ data/**/*.wav
 data/cache/
 *.pt
 output*.wav
+out/
