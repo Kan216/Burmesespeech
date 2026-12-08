@@ -30,10 +30,12 @@ log = logging.getLogger("burmese_tts.train")
 class TrainConfig:
     epochs: int = 100
     batch_size: int = 8
-    lr: float = 1e-3
+    lr: float = 5e-4
+    warmup_steps: int = 400
     grad_clip: float = 1.0
     seed: int = 1234
     log_every: int = 10
+    align_prior: float = 1.0  # weight of the diagonal alignment prior (0 disables)
     save_every: int = 0  # epochs between checkpoint saves; 0 = only at the end
 
 
@@ -87,9 +89,11 @@ def train(
     model_cfg.n_mels = audio_cfg.n_mels
     model_cfg.n_styles = len(styles)
     model = BurmeseTTS(model_cfg).to(device)
+    model.align_prior_weight = train_cfg.align_prior
     log.info("parameters: %.2fM", count_parameters(model) / 1e6)
 
     opt = torch.optim.AdamW(model.parameters(), lr=train_cfg.lr, betas=(0.9, 0.99), weight_decay=0.01)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / max(train_cfg.warmup_steps, 1)))
     rng = random.Random(train_cfg.seed)
     step = 0
     last: dict[str, float] = {}
@@ -105,6 +109,7 @@ def train(
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), train_cfg.grad_clip)
             opt.step()
+            sched.step()
             step += 1
             n_batches += 1
             epoch_loss += loss.item()
@@ -125,11 +130,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=8)
-    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--lr", type=float, default=5e-4)
     p.add_argument("--d-model", type=int, default=192)
     p.add_argument("--enc-layers", type=int, default=4)
     p.add_argument("--dec-layers", type=int, default=4)
     p.add_argument("--device", default="cpu")
+    p.add_argument("--align-prior", type=float, default=1.0, help="diagonal alignment prior weight (0 = off)")
     p.add_argument("--save-every", type=int, default=10, help="save a checkpoint every N epochs (0 = only at the end)")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -140,7 +146,7 @@ def main(argv: list[str] | None = None) -> None:
         args.manifest,
         args.out,
         model_cfg=model_cfg,
-        train_cfg=TrainConfig(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, save_every=args.save_every),
+        train_cfg=TrainConfig(epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, save_every=args.save_every, align_prior=args.align_prior),
         device=args.device,
     )
 

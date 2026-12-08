@@ -19,7 +19,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .mas import maximum_path
+from .mas import beta_binomial_prior, maximum_path
 
 LOG_2PI = math.log(2.0 * math.pi)
 
@@ -64,9 +64,12 @@ class TransformerStack(nn.Module):
             dim_feedforward=cfg.ff_mult * cfg.d_model,
             dropout=cfg.dropout,
             batch_first=True,
+            norm_first=True,  # pre-LN: post-LN collapsed to a constant output in training
         )
         self.pos = SinusoidalPositions(cfg.d_model, cfg.max_len)
-        self.layers = nn.TransformerEncoder(layer, num_layers=n_layers, enable_nested_tensor=False)
+        self.layers = nn.TransformerEncoder(
+            layer, num_layers=n_layers, norm=nn.LayerNorm(cfg.d_model), enable_nested_tensor=False
+        )
 
     def forward(self, x: torch.Tensor, valid: torch.Tensor | None) -> torch.Tensor:
         key_padding = None if valid is None else ~valid
@@ -119,6 +122,8 @@ class BurmeseTTS(nn.Module):
         self.dur_pred = DurationPredictor(d, dropout=cfg.dropout)
         self.decoder = TransformerStack(cfg, cfg.dec_layers)
         self.mel_out = nn.Linear(d, cfg.n_mels)
+        # weight of the diagonal prior in alignment search; set per step by the trainer
+        self.align_prior_weight = 0.0
 
     def encode(self, phones: torch.Tensor, valid: torch.Tensor | None, styles: torch.Tensor) -> torch.Tensor:
         x = self.phone_emb(phones) + self.style_emb(styles).unsqueeze(1)
@@ -150,14 +155,17 @@ class BurmeseTTS(nn.Module):
         align = torch.zeros(batch, t_max, n_max)
         for b in range(batch):
             tb, nb = int(t_lens[b]), int(n_lens[b])
-            align[b, :tb, :nb] = torch.from_numpy(maximum_path(lp_np[b, :tb, :nb]))
+            scores = lp_np[b, :tb, :nb]
+            if self.align_prior_weight > 0:
+                scores = scores + self.align_prior_weight * beta_binomial_prior(tb, nb)
+            align[b, :tb, :nb] = torch.from_numpy(maximum_path(scores))
         align = align.to(lp.device)
 
         durations = align.sum(dim=1)  # [B,N]
         nll = -(lp * align).sum() / (mel_valid.sum() * mel.size(-1)).clamp(min=1)
 
         log_dur_target = torch.log(durations + 1.0)
-        pred_log_dur = self.dur_pred(h, phone_valid)
+        pred_log_dur = self.dur_pred(h.detach(), phone_valid)  # as in Glow-TTS
         dur_err = (pred_log_dur - log_dur_target) ** 2 * phone_valid.float()
         dur_loss = dur_err.sum() / phone_valid.sum().clamp(min=1)
 

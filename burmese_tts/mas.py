@@ -43,6 +43,24 @@ def maximum_path(log_prob: np.ndarray) -> np.ndarray:
     return alignment
 
 
+def beta_binomial_prior(t_len: int, n_len: int, scaling: float = 1.0) -> np.ndarray:
+    """Log prior [T, N] that favours a near-diagonal path (FastPitch / RAD-TTS).
+
+    Row t is a beta-binomial over phonemes 0..N-1 with a = scaling * (t + 1)
+    and b = scaling * (T - t), so early frames prefer early phonemes. Added to
+    the MAS scores it keeps a fresh model from collapsing onto a few phonemes.
+    """
+    from scipy.special import betaln, gammaln
+
+    k = np.arange(n_len)[None, :]
+    t = np.arange(1, t_len + 1)[:, None]
+    a = scaling * t
+    b = scaling * (t_len + 1 - t)
+    n = n_len - 1
+    log_comb = gammaln(n + 1) - gammaln(k + 1) - gammaln(n - k + 1)
+    return log_comb + betaln(k + a, n - k + b) - betaln(a, b)
+
+
 def durations_from_alignment(alignment: np.ndarray) -> np.ndarray:
     """Frames per phoneme, shape [N]."""
     return alignment.sum(axis=0).astype(np.int64)

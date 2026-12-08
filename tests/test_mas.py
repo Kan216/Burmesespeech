@@ -41,3 +41,16 @@ def test_random_inputs_are_monotonic_and_cover_all_phonemes():
 def test_rejects_fewer_frames_than_phonemes():
     with pytest.raises(ValueError):
         maximum_path(np.zeros((2, 5)))
+
+
+def test_beta_binomial_prior_follows_diagonal():
+    import numpy as np
+
+    from burmese_tts.mas import beta_binomial_prior, maximum_path
+
+    prior = beta_binomial_prior(40, 10)
+    assert prior.shape == (40, 10)
+    assert prior[0].argmax() == 0 and prior[-1].argmax() == 9
+    # with a flat likelihood, the prior alone gives near-even durations
+    d = maximum_path(prior).sum(0)
+    assert d.min() >= 2 and d.max() <= 7
